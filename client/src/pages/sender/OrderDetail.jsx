@@ -1,14 +1,16 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getOrderById, cancelOrder, rateOrder, addOrderFee } from '../../api/orders';
+import { getOrderById, cancelOrder, rateOrder, addOrderFee, getDemoDeliveryOtp } from '../../api/orders';
 import StatusStepper from '../../components/common/StatusStepper';
 import StatusBadge from '../../components/common/StatusBadge';
+import OrderTimeline from '../../components/common/OrderTimeline';
 import MapView from '../../components/common/MapView';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import useSocketEvent from '../../hooks/useSocket';
 import { useSocket } from '../../context/SocketContext';
 import { useToast } from '../../context/ToastContext';
 import { formatDateTime, formatPrice, getInitials } from '../../utils/formatters';
+import { normalizeCoords, resolveMapCoords } from '../../utils/locationHelpers';
 
 // Icons
 const IconArrowLeft = () => (
@@ -54,17 +56,80 @@ export default function OrderDetail() {
   const [selectedRating, setSelectedRating] = useState(0);
   const [ratingSubmitting, setRatingSubmitting] = useState(false);
   const [addingFee, setAddingFee] = useState(false);
+  const [demoOtpInfo, setDemoOtpInfo] = useState(null);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
-    if (order?.status !== 'posted') return;
-    const timer = setInterval(() => setNow(Date.now()), 10000);
+    if (order?.status !== 'posted' && !demoOtpInfo?.demoOtp) return;
+    const intervalMs = demoOtpInfo?.demoOtp ? 1000 : 10000;
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
     return () => clearInterval(timer);
-  }, [order?.status]);
+  }, [order?.status, demoOtpInfo?.demoOtp]);
+
+  const fetchDemoOtp = useCallback(async () => {
+    try {
+      const res = await getDemoDeliveryOtp(id);
+      if (res.data?.demoOtp) {
+        setDemoOtpInfo({ demoOtp: res.data.demoOtp, expiresAt: res.data.expiresAt });
+      } else {
+        setDemoOtpInfo(null);
+      }
+    } catch {
+      // Demo OTP disabled in production SMS mode or not applicable
+      setDemoOtpInfo(null);
+    }
+  }, [id]);
 
   useSocketEvent('order:price_updated', useCallback(data => {
     if (data.orderId === id) {
-      setOrder(prev => prev ? { ...prev, price: data.price } : null);
+      setOrder(prev => prev ? {
+        ...prev,
+        price: data.price,
+        escalation: data.escalation || prev.escalation,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : null);
+    }
+  }, [id]));
+
+  useSocketEvent('order:escalated', useCallback(data => {
+    if (data.orderId === id) {
+      setOrder(prev => prev ? {
+        ...prev,
+        price: data.updatedFee ?? prev.price,
+        escalation: data.escalation || prev.escalation,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : null);
+    }
+  }, [id]));
+
+  useSocketEvent('order:cancelled', useCallback(data => {
+    if (data.orderId === id) {
+      setDemoOtpInfo(null);
+      setOrder(prev => prev ? {
+        ...prev,
+        status: 'cancelled',
+        cancellationReason: data.cancellationReason || prev.cancellationReason,
+        cancelledAt: data.cancelledAt || prev.cancelledAt,
+        escalation: data.escalation || prev.escalation,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : null);
+    }
+  }, [id]));
+
+  useSocketEvent('order:otp_generated', useCallback(data => {
+    if (data.orderId === id) {
+      setOrder(prev => prev ? {
+        ...prev,
+        otpStatus: data.otpStatus || prev.otpStatus,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : null);
+      fetchDemoOtp();
+    }
+  }, [id, fetchDemoOtp]));
+
+  useSocketEvent('order:demo_otp', useCallback(data => {
+    if (data.orderId === id && data.demoOtp) {
+      setDemoOtpInfo({ demoOtp: data.demoOtp, expiresAt: data.expiresAt });
     }
   }, [id]));
 
@@ -87,10 +152,12 @@ export default function OrderDetail() {
       .then(r => {
         setOrder(r.data);
         setLoading(false);
-        if (r.data.agent?.currentLocation) setAgentCoords(r.data.agent.currentLocation);
+        const agentLocation = normalizeCoords(r.data.agent?.currentLocation);
+        if (agentLocation) setAgentCoords(agentLocation);
+        if (r.data.status === 'picked_up') fetchDemoOtp();
       })
       .catch(() => setLoading(false));
-  }, [id]);
+  }, [id, fetchDemoOtp]);
 
   useEffect(() => {
     if (socket && id) socket.emit('join:order', { orderId: id });
@@ -98,18 +165,33 @@ export default function OrderDetail() {
 
   useSocketEvent('order:status', useCallback(data => {
     if (data.orderId === id) {
-      setOrder(prev => prev ? { ...prev, status: data.status, deliveredAt: data.status === 'delivered' ? new Date() : prev.deliveredAt } : prev);
+      if (data.status === 'delivered') setDemoOtpInfo(null);
+      setOrder(prev => prev ? {
+        ...prev,
+        status: data.status,
+        deliveredAt: data.status === 'delivered' ? (data.deliveredAt || new Date()) : prev.deliveredAt,
+        otpStatus: data.otpStatus || prev.otpStatus,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : prev);
     }
   }, [id]));
 
   useSocketEvent('order:accepted', useCallback(data => {
     if (data.orderId === id) {
-      setOrder(prev => prev ? { ...prev, status: 'accepted', acceptedAt: new Date(), agent: { name: data.agentName, _id: data.agentId } } : prev);
+      setOrder(prev => prev ? {
+        ...prev,
+        status: 'accepted',
+        acceptedAt: new Date(),
+        agent: { name: data.agentName, _id: data.agentId },
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : prev);
     }
   }, [id]));
 
   useSocketEvent('agent:location', useCallback(data => {
-    if (data.orderId === id) setAgentCoords({ lat: data.lat, lng: data.lng });
+    if (data.orderId !== id) return;
+    const next = normalizeCoords({ lat: data?.lat, lng: data?.lng });
+    if (next) setAgentCoords(next);
   }, [id]));
 
   const handleCancel = async () => {
@@ -172,7 +254,68 @@ export default function OrderDetail() {
                   <IconTimer /> Delivered in {getDeliveryDuration()} mins
                 </div>
               )}
+              {order.status === 'cancelled' && (
+                <div style={{
+                  marginTop: 10,
+                  background: 'var(--red-light)',
+                  border: '1px solid rgba(248, 113, 113, 0.35)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '9px 11px',
+                  fontSize: 11,
+                  color: 'var(--red)',
+                  lineHeight: 1.4,
+                }}>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>Order Cancelled</div>
+                  <div>{order.cancellationReason || 'This order was cancelled.'}</div>
+                  {order.cancelledAt && (
+                    <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 4 }}>
+                      {formatDateTime(order.cancelledAt)}
+                    </div>
+                  )}
+                </div>
+              )}
+              {order.status === 'posted' && (order.escalation?.stage || 0) > 0 && (
+                <div style={{
+                  marginTop: 10,
+                  background: 'var(--amber-light)',
+                  border: '1px solid rgba(251, 209, 90, 0.35)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '8px 10px',
+                  fontSize: 11,
+                  color: 'var(--amber)',
+                  lineHeight: 1.4,
+                }}>
+                  <strong>Escalation Stage {order.escalation.stage}:</strong> Delivery fee boosted to {formatPrice(order.price)} and rebroadcast to nearby agents.
+                </div>
+              )}
             </div>
+
+            {/* Demo Receiver OTP (shown ONLY in dev/demo mode to authorized sender) */}
+            {order.status === 'picked_up' &&
+              demoOtpInfo?.demoOtp &&
+              (!demoOtpInfo.expiresAt || now <= new Date(demoOtpInfo.expiresAt).getTime()) && (
+              <div className="detail-section">
+                <div style={{
+                  background: 'var(--accent-light)',
+                  border: '1.5px solid var(--border-brand)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '11px 12px',
+                }}>
+                  <div style={{ fontFamily: 'Orbitron, sans-serif', fontSize: 9, fontWeight: 700, color: 'var(--brand)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>
+                    Demo Receiver OTP
+                  </div>
+                  <div style={{ fontFamily: 'Orbitron, sans-serif', fontSize: 20, fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '0.2em' }}>
+                    {demoOtpInfo.demoOtp}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    Share with {order.receiverName || 'the receiver'} to confirm handover.
+                    {demoOtpInfo.expiresAt && (
+                      <> Valid for {Math.max(0, Math.ceil((new Date(demoOtpInfo.expiresAt).getTime() - now) / 1000))}s.</>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Route */}
             <div className="detail-section">
@@ -261,8 +404,26 @@ export default function OrderDetail() {
               <div className="detail-section-title">Order Info</div>
               <div className="info-row"><span className="info-key">Order ID</span><span className="info-val">#{order._id?.slice(-6).toUpperCase()}</span></div>
               <div className="info-row"><span className="info-key">Price</span><span className="info-val" style={{ color: 'var(--brand)', fontFamily: 'Orbitron, sans-serif' }}>{formatPrice(order.price)}</span></div>
+              {(order.escalation?.stage || 0) > 0 && (
+                <div className="info-row"><span className="info-key">Escalation</span><span className="info-val" style={{ color: 'var(--amber)' }}>Stage {order.escalation.stage}</span></div>
+              )}
+              {order.receiverName && (
+                <div className="info-row"><span className="info-key">Receiver</span><span className="info-val">{order.receiverName}</span></div>
+              )}
+              {order.receiverPhone && (
+                <div className="info-row"><span className="info-key">Receiver Phone</span><span className="info-val">{order.receiverPhone}</span></div>
+              )}
+              {order.otpStatus?.verifiedAt && (
+                <div className="info-row"><span className="info-key">OTP Verified</span><span className="info-val" style={{ color: 'var(--green)' }}>Yes</span></div>
+              )}
               <div className="info-row"><span className="info-key">Item</span><span className="info-val">{order.description || '—'}</span></div>
               <div className="info-row"><span className="info-key">Posted</span><span className="info-val" style={{ fontSize: 11 }}>{formatDateTime(order.createdAt)}</span></div>
+            </div>
+
+            {/* Order & Escalation Timeline */}
+            <div className="detail-section">
+              <div className="detail-section-title">Order Timeline</div>
+              <OrderTimeline statusHistory={order.statusHistory} />
             </div>
 
             {/* Fee escalation prompt */}
@@ -309,7 +470,12 @@ export default function OrderDetail() {
 
         <div className="right-panel">
           <div className="map-area">
-            <MapView pickupCoords={order.pickupCoords} dropCoords={order.dropCoords} agentCoords={agentCoords} status={order.status} />
+            <MapView
+              pickupCoords={resolveMapCoords(order.pickupCoords, order.pickupLocation)}
+              dropCoords={resolveMapCoords(order.dropCoords, order.dropLocation)}
+              agentCoords={agentCoords}
+              status={order.status}
+            />
           </div>
         </div>
       </div>

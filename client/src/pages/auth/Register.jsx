@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { registerUser } from '../../api/auth'
-import { useAuth } from '../../context/AuthContext'
+import { useAuth, getRoleHome } from '../../context/AuthContext'
+import { getAuthErrorMessage } from '../../utils/authError'
 
 const IconDispatch = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -94,11 +95,16 @@ export default function Register() {
     setError('')
     setLoading(true)
     try {
-      const res = await registerUser({ ...form, role })
+      const res = await registerUser({
+        ...form,
+        name: form.name.trim(),
+        email: form.email.trim().toLowerCase(),
+        role,
+      })
       login(res.data.user, res.data.token)
-      navigate(role === 'sender' ? '/sender/dashboard' : '/agent/dashboard')
+      navigate(getRoleHome(res.data.user?.role), { replace: true })
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed')
+      setError(getAuthErrorMessage(err, 'register'))
     } finally {
       setLoading(false)
     }

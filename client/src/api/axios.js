@@ -1,10 +1,9 @@
 import axios from 'axios'
+import { API_BASE_URL } from '../config/env'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL
-    ? `${import.meta.env.VITE_API_URL}/api`
-    : 'http://localhost:5000/api',
-  timeout: 10000,
+  baseURL: API_BASE_URL,
+  timeout: 45000,
 })
 
 // Attach JWT to every request
@@ -18,10 +17,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    const requestUrl = err.config?.url || ''
+    const isAuthCredentialRequest =
+      requestUrl.includes('/auth/login') || requestUrl.includes('/auth/register')
+
+    if (err.response?.status === 401 && !isAuthCredentialRequest) {
       localStorage.removeItem('dx_token')
       localStorage.removeItem('dx_user')
-      window.location.href = '/login'
+      window.dispatchEvent(new Event('auth:unauthorized'))
     }
     return Promise.reject(err)
   }

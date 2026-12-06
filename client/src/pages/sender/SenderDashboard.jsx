@@ -5,6 +5,7 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import MapView from '../../components/common/MapView';
 import NotificationBell from '../../components/common/NotificationBell';
 import { useSenderOrders } from '../../hooks/useOrders';
+import { normalizeCoords } from '../../utils/locationHelpers';
 import useSocketEvent from '../../hooks/useSocket';
 import { useSocket } from '../../context/SocketContext';
 
@@ -78,12 +79,13 @@ export default function SenderDashboard() {
   const selectedOrder = nonCancelledOrders.find(o => o._id === selected);
 
   useEffect(() => {
-    if (selectedOrder?.agent?.currentLocation) setAgentCoords(selectedOrder.agent.currentLocation);
-    else setAgentCoords(null);
+    setAgentCoords(normalizeCoords(selectedOrder?.agent?.currentLocation));
   }, [selected, selectedOrder]);
 
   useSocketEvent('agent:location', useCallback(data => {
-    if (data.orderId === selected) setAgentCoords({ lat: data.lat, lng: data.lng });
+    if (data.orderId !== selected) return;
+    const next = normalizeCoords({ lat: data?.lat, lng: data?.lng });
+    if (next) setAgentCoords(next);
   }, [selected]));
 
   useSocketEvent('order:status', useCallback(data => {
@@ -93,6 +95,30 @@ export default function SenderDashboard() {
   useSocketEvent('order:accepted', useCallback(data => {
     setOrders(prev => prev.map(o =>
       o._id === data.orderId ? { ...o, status: 'accepted', agent: { name: data.agentName, _id: data.agentId } } : o
+    ));
+  }, [setOrders]));
+
+  useSocketEvent('order:price_updated', useCallback(data => {
+    setOrders(prev => prev.map(o =>
+      o._id === data.orderId
+        ? { ...o, price: data.price, escalation: data.escalation || o.escalation }
+        : o
+    ));
+  }, [setOrders]));
+
+  useSocketEvent('order:escalated', useCallback(data => {
+    setOrders(prev => prev.map(o =>
+      o._id === data.orderId
+        ? { ...o, price: data.updatedFee ?? o.price, escalation: data.escalation || o.escalation }
+        : o
+    ));
+  }, [setOrders]));
+
+  useSocketEvent('order:cancelled', useCallback(data => {
+    setOrders(prev => prev.map(o =>
+      o._id === data.orderId
+        ? { ...o, status: 'cancelled', cancellationReason: data.cancellationReason || o.cancellationReason }
+        : o
     ));
   }, [setOrders]));
 

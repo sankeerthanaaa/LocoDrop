@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { useAuth } from './context/AuthContext'
+import { useAuth, ROLE_HOME, getRoleHome } from './context/AuthContext'
 import ProtectedRoute from './components/common/ProtectedRoute'
+import LoadingSpinner from './components/common/LoadingSpinner'
 import Navbar from './components/layout/Navbar'
 
 import Login from './pages/auth/Login'
@@ -15,12 +16,19 @@ import AdminDashboard from './pages/admin/AdminDashboard'
 import AgentsList from './pages/admin/AgentsList'
 
 const RoleRedirect = () => {
-  const { user } = useAuth()
-  if (!user) return <Navigate to="/login" replace />
-  if (user.role === 'sender') return <Navigate to="/sender/dashboard" replace />
-  if (user.role === 'agent')  return <Navigate to="/agent/dashboard" replace />
-  if (user.role === 'admin')  return <Navigate to="/admin/dashboard" replace />
-  return <Navigate to="/login" replace />
+  const { user, token, loading } = useAuth()
+  if (loading) return <LoadingSpinner />
+  if (!user || !token) return <Navigate to="/login" replace />
+  return <Navigate to={getRoleHome(user.role)} replace />
+}
+
+const PublicOnlyRoute = ({ children }) => {
+  const { user, token, loading } = useAuth()
+  if (loading) return <LoadingSpinner />
+  if (user && token && ROLE_HOME[user.role]) {
+    return <Navigate to={ROLE_HOME[user.role]} replace />
+  }
+  return children
 }
 
 const AppLayout = ({ children }) => (
@@ -35,8 +43,8 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/"         element={<RoleRedirect />} />
-        <Route path="/login"    element={<Login />} />
-        <Route path="/register" element={<Register />} />
+        <Route path="/login"    element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
+        <Route path="/register" element={<PublicOnlyRoute><Register /></PublicOnlyRoute>} />
 
         {/* SENDER */}
         <Route element={<ProtectedRoute roles={['sender']} />}>

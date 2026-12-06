@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { getAllAgents } from '../../api/agents'
 import LoadingSpinner from '../../components/common/LoadingSpinner'
 import { getInitials } from '../../utils/formatters'
+import { normalizeCoords } from '../../utils/locationHelpers'
 import useSocketEvent from '../../hooks/useSocket'
 import { useSocket } from '../../context/SocketContext'
 
@@ -147,6 +148,7 @@ export default function AgentsList() {
                     const user = agent.user || {}
                     const vehicleLabel = { bike: 'Bike', cycle: 'Cycle', walk: 'Walk' }[agent.vehicleType || profile.vehicleType] || 'Bike'
                     const userId = user._id || agent.user || agent._id
+                    const location = normalizeCoords(agent.currentLocation || profile.currentLocation)
                     return (
                       <tr key={agent._id}>
                         <td>
@@ -170,8 +172,8 @@ export default function AgentsList() {
                           </div>
                         </td>
                         <td style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                          {(agent.currentLocation || profile.currentLocation)
-                            ? `${(agent.currentLocation || profile.currentLocation).lat?.toFixed(4)}, ${(agent.currentLocation || profile.currentLocation).lng?.toFixed(4)}`
+                          {location
+                            ? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`
                             : 'Not sharing'}
                         </td>
                         <td style={{ fontWeight: 700, fontFamily: 'Orbitron, sans-serif', fontSize: 11 }}>

@@ -10,6 +10,7 @@ import connectDB from './config/db.js';
 import { validateEnv } from './config/env.js';
 import { errorHandler, notFound } from './middleware/errorMiddleware.js';
 import socketHandler from './socket/socketHandler.js';
+import { startEscalationEngine } from './services/escalationService.js';
 import User, { USER_ROLES } from './models/User.js';
 import { isValidObjectId } from './utils/objectId.js';
 
@@ -27,20 +28,59 @@ const app = express();
 
 app.set('trust proxy', 1);
 app.use(helmet());
-const allowedOrigins = [
-  process.env.CLIENT_URL,
-  process.env.LOCAL_URL
-];
+const normalizeOrigin = (origin) =>
+  typeof origin === 'string' ? origin.trim().replace(/\/+$/, '') : '';
+
+const parseConfiguredOrigins = () => {
+  const raw = [
+    process.env.CLIENT_URL,
+    process.env.LOCAL_URL,
+    process.env.CORS_ORIGINS,
+  ]
+    .filter(Boolean)
+    .flatMap((entry) => entry.split(','))
+    .map(normalizeOrigin)
+    .filter(Boolean);
+
+  if (process.env.NODE_ENV !== 'production') {
+    raw.push('http://localhost:5173', 'http://127.0.0.1:5173');
+  }
+
+  return [...new Set(raw)];
+};
+
+const allowedOrigins = parseConfiguredOrigins();
+
+// Allow Vercel preview deployments belonging to the configured *.vercel.app project
+const vercelPreviewPatterns = allowedOrigins
+  .map((origin) => {
+    const match = origin.match(/^https:\/\/([a-z0-9-]+)\.vercel\.app$/i);
+    return match ? new RegExp(`^https://${match[1]}-[a-z0-9-]+\\.vercel\\.app$`, 'i') : null;
+  })
+  .filter(Boolean);
+
+const isOriginAllowed = (origin) => {
+  if (!origin) return true;
+  const cleanOrigin = normalizeOrigin(origin);
+  if (allowedOrigins.includes(cleanOrigin)) return true;
+  return vercelPreviewPatterns.some((pattern) => pattern.test(cleanOrigin));
+};
+
+const corsOriginValidator = (origin, callback) => {
+  if (isOriginAllowed(origin)) {
+    callback(null, true);
+  } else {
+    const err = new Error('Not allowed by CORS');
+    err.status = 403;
+    callback(err);
+  }
+};
 
 app.use(cors({
-  origin: function (origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error("Not allowed by CORS"));
-    }
-  },
-  credentials: true
+  origin: corsOriginValidator,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 app.use(rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -75,14 +115,9 @@ const httpServer = http.createServer(app);
 
 const io = new Server(httpServer, {
   cors: {
-    origin: function (origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error("Not allowed by CORS"));
-      }
-    },
+    origin: corsOriginValidator,
     methods: ['GET', 'POST'],
+    credentials: true,
   },
 });
 
@@ -123,6 +158,9 @@ app.set('io', io);
 
 // Register all socket event handlers
 socketHandler(io);
+
+// Start persistent Ghost Order Escalation Engine (singleton)
+startEscalationEngine(io);
 
 // ── Start server ──────────────────────────────────────────────
 const PORT = process.env.PORT || 5000;

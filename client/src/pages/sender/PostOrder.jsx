@@ -7,6 +7,7 @@ import MapView from '../../components/common/MapView';
 const DEFAULT = {
   pickupAddress: '', pickupCoords: null, pickupFlatNumber: '', pickupLandmark: '',
   dropAddress: '', dropCoords: null, dropFlatNumber: '', dropLandmark: '',
+  receiverName: '', receiverPhone: '',
   deliveryInstructions: '', description: '', category: '',
 };
 
@@ -109,6 +110,18 @@ export default function PostOrder() {
       missing.push('package category');
     }
 
+    if (!form.receiverName.trim()) {
+      missing.push('receiver name');
+    }
+
+    const cleanReceiverPhone = form.receiverPhone.trim().replace(/[\s-]/g, '');
+    if (!cleanReceiverPhone) {
+      missing.push('receiver mobile number');
+    } else if (!/^\+?[1-9]\d{9,14}$/.test(cleanReceiverPhone)) {
+      setError('Please enter a valid 10 to 15 digit receiver mobile number.');
+      return;
+    }
+
     if (missing.length > 0) {
       setError(`Please provide: ${missing.join(', ')}.`);
       return;
@@ -122,11 +135,16 @@ export default function PostOrder() {
         pickupCoords: form.pickupCoords, dropCoords: form.dropCoords,
         pickupFlatNumber: form.pickupFlatNumber, pickupLandmark: form.pickupLandmark,
         dropFlatNumber: form.dropFlatNumber, dropLandmark: form.dropLandmark,
+        receiverName: form.receiverName.trim(), receiverPhone: cleanReceiverPhone,
         deliveryInstructions: form.deliveryInstructions, description: form.description, category: form.category,
       });
       navigate('/sender/dashboard');
     } catch (err) {
-      setError(err.message || err.response?.data?.message || 'Failed to post order');
+      const apiErrors = err.response?.data?.errors;
+      const apiMsg = Array.isArray(apiErrors) && apiErrors.length > 0
+        ? apiErrors.map(item => item.message).join('. ')
+        : err.response?.data?.message;
+      setError(apiMsg || err.message || 'Failed to post order');
     } finally {
       setLoading(false);
     }
@@ -263,6 +281,36 @@ export default function PostOrder() {
                 )}
               </div>
             )}
+
+            {/* Package */}
+            <div className="form-section">
+              <div className="form-section-title">Receiver Details</div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Receiver Name <span style={{ color: 'var(--red)' }}>*</span></label>
+                  <input
+                    className="form-input"
+                    placeholder="e.g. Priya Sharma"
+                    value={form.receiverName}
+                    onChange={e => setForm(f => ({ ...f, receiverName: e.target.value }))}
+                    maxLength={80}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Receiver Mobile Number <span style={{ color: 'var(--red)' }}>*</span></label>
+                  <input
+                    className="form-input"
+                    type="tel"
+                    placeholder="e.g. +91 98765 43210"
+                    value={form.receiverPhone}
+                    onChange={e => setForm(f => ({ ...f, receiverPhone: e.target.value }))}
+                    maxLength={20}
+                    required
+                  />
+                </div>
+              </div>
+            </div>
 
             {/* Package */}
             <div className="form-section">

@@ -1,3 +1,10 @@
 node_modules/
-.env/
 dist/
+.vercel/
+
+# Environment files — keep all .env* ignored; allow only the example template
+.env
+.env.*
+.env.local
+.env.*.local
+!.env.example

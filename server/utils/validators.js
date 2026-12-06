@@ -1,6 +1,8 @@
 const emailRegex = /^(?=.{6,254}$)(?=.{2,64}@)[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])@(?=.{4,253}$)(?=.*[a-z])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
 const alphaNameRegex = /^[A-Za-z][A-Za-z ]{1,79}$/;
+const receiverNameRegex = /^[A-Za-z][A-Za-z .'-]{1,79}$/;
 const phoneRegex = /^\+?[1-9]\d{9,14}$/;
+const otpRegex = /^\d{6}$/;
 
 export const normalizeEmail = (email) =>
   typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -15,6 +17,14 @@ export const isValidAlphaName = (name) =>
   alphaNameRegex.test(name.trim()) &&
   /[A-Za-z]/.test(name) &&
   !/^\d+$/.test(name.trim());
+
+export const isValidReceiverName = (name) =>
+  isNonEmptyString(name) &&
+  receiverNameRegex.test(name.trim()) &&
+  /[A-Za-z]/.test(name);
+
+export const isValidOtp = (otp) =>
+  typeof otp === 'string' && otpRegex.test(otp.trim());
 
 export const normalizePhone = (phone) =>
   typeof phone === 'string' ? phone.trim().replace(/[\s-]/g, '') : '';

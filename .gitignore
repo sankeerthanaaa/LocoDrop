@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vercel/
+
+# Environment files — ignore all .env files except example templates
+.env
+.env.*
+.env.local
+.env.*.local
+!.env.example
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

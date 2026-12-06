@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { io } from 'socket.io-client'
 import { useAuth } from './AuthContext'
+import { API_ORIGIN } from '../config/env'
 
 const SocketContext = createContext(null)
 
@@ -9,18 +10,24 @@ export const SocketProvider = ({ children }) => {
   const [socket, setSocket] = useState(null)
 
   useEffect(() => {
-    if (!token) { socket?.disconnect(); setSocket(null); return }
+    if (!token) {
+      setSocket(null)
+      return
+    }
 
-    const s = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
+    const s = io(API_ORIGIN, {
       auth: { token },
-      transports: ['websocket'],
+      transports: ['websocket', 'polling'],
     })
 
     s.on('connect', () => console.log('Socket connected'))
     s.on('connect_error', (e) => console.error('Socket error:', e.message))
 
     setSocket(s)
-    return () => { s.disconnect() }
+    return () => {
+      s.disconnect()
+      setSocket(null)
+    }
   }, [token])
 
   return (

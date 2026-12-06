@@ -29,8 +29,23 @@ const OrderCard = ({ order, selected, onClick }) => {
   return (
     <div className={`order-card ${selected ? 'selected' : ''}`} onClick={onClick}>
       <div className="oc-top">
-        <div className="oc-id" style={{ display: 'flex', alignItems: 'center' }}>
-          <IconPackage /> #{order._id?.slice(-6).toUpperCase()}
+        <div className="oc-id" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ display: 'flex', alignItems: 'center' }}>
+            <IconPackage /> #{order._id?.slice(-6).toUpperCase()}
+          </span>
+          {order.status === 'posted' && (order.escalation?.stage || 0) > 0 && (
+            <span style={{
+              fontSize: 9,
+              fontWeight: 700,
+              padding: '2px 6px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--amber-light)',
+              color: 'var(--amber)',
+              border: '1px solid rgba(251, 209, 90, 0.35)',
+            }}>
+              Stage {order.escalation.stage} Boost
+            </span>
+          )}
         </div>
         <StatusBadge status={order.status} />
       </div>

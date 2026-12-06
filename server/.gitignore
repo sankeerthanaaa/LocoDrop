@@ -1,4 +1,9 @@
 node_modules/
-.env/
 dist/
-.env.example/
+
+# Environment files — ignore all .env files except the example template
+.env
+.env.*
+.env.local
+.env.*.local
+!.env.example

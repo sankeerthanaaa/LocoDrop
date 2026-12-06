@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { updateStatus } from '../../api/orders';
+import { updateStatus, generateDeliveryOtp, verifyDeliveryOtp } from '../../api/orders';
 import { updateLocation } from '../../api/agents';
 import { useSocket } from '../../context/SocketContext';
 import useSocketEvent from '../../hooks/useSocket';
@@ -64,6 +64,12 @@ export default function ActiveDelivery() {
   const { activeOrder, loading: activeLoading, error: activeError } = useAgentActiveOrder();
   const [order, setOrder] = useState(null);
   const [myCoords, setMyCoords] = useState(null);
+  const [otpInput, setOtpInput] = useState('');
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [otpMessage, setOtpMessage] = useState('');
+  const [otpError, setOtpError] = useState('');
+  const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     if (activeOrder) setOrder(activeOrder);
@@ -71,12 +77,39 @@ export default function ActiveDelivery() {
   }, [activeOrder, activeLoading]);
 
   useEffect(() => {
+    if (!order?.otpStatus?.hasActiveOtp) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [order?.otpStatus?.hasActiveOtp]);
+
+  useEffect(() => {
     if (socket && order) socket.emit('join:order', { orderId: order._id });
   }, [socket, order]);
 
   useSocketEvent('order:status', useCallback(data => {
     if (order && data.orderId === order._id) {
-      setOrder(prev => prev ? { ...prev, status: data.status } : null);
+      setOrder(prev => prev ? {
+        ...prev,
+        status: data.status,
+        otpStatus: data.otpStatus || prev.otpStatus,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : null);
+    }
+  }, [order]));
+
+  useSocketEvent('order:otp_generated', useCallback(data => {
+    if (order && data.orderId === order._id) {
+      setOrder(prev => prev ? {
+        ...prev,
+        otpStatus: data.otpStatus || prev.otpStatus,
+        statusHistory: data.statusHistory || prev.statusHistory,
+      } : null);
+    }
+  }, [order]));
+
+  useSocketEvent('order:price_updated', useCallback(data => {
+    if (order && data.orderId === order._id) {
+      setOrder(prev => prev ? { ...prev, price: data.price } : null);
     }
   }, [order]));
 
@@ -106,17 +139,80 @@ export default function ActiveDelivery() {
   const handleStatus = async newStatus => {
     if (!order) return;
     try {
-      await updateStatus(order._id, newStatus);
-      if (newStatus === 'delivered') {
-        alert('Delivery completed.');
-        setOrder(null);
-        navigate('/agent/dashboard');
-      } else {
-        setOrder(p => p ? { ...p, status: newStatus } : null);
-      }
+      const res = await updateStatus(order._id, newStatus);
+      setOrder(res.data || { ...order, status: newStatus });
     } catch (e) {
       alert(e.response?.data?.message || 'Failed to update status.');
     }
+  };
+
+  const handleGenerateOtp = async () => {
+    if (!order) return;
+    setOtpError('');
+    setOtpMessage('');
+    setOtpLoading(true);
+    try {
+      const res = await generateDeliveryOtp(order._id);
+      setOrder(prev => prev ? {
+        ...prev,
+        otpStatus: res.data.otpStatus,
+        statusHistory: res.data.statusHistory || prev.statusHistory,
+      } : null);
+      setOtpMessage(res.data.message || 'Delivery OTP generated successfully.');
+      setOtpInput('');
+    } catch (err) {
+      setOtpError(err.response?.data?.message || 'Failed to generate delivery OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!order) return;
+    const cleanOtp = otpInput.trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setOtpError('Please enter a valid 6-digit numeric OTP.');
+      return;
+    }
+
+    setOtpError('');
+    setOtpMessage('');
+    setVerifyingOtp(true);
+    try {
+      await verifyDeliveryOtp(order._id, cleanOtp);
+      alert('Receiver OTP verified! Delivery completed.');
+      setOrder(null);
+      navigate('/agent/dashboard');
+    } catch (err) {
+      const msg = err.response?.data?.message || 'OTP verification failed.';
+      setOtpError(msg);
+      if (err.response?.data?.remainingAttempts != null) {
+        setOrder(prev => prev ? {
+          ...prev,
+          otpStatus: {
+            ...prev.otpStatus,
+            remainingAttempts: err.response.data.remainingAttempts,
+            isLocked: err.response.status === 429,
+          },
+        } : null);
+      }
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
+
+  const otpExpiresMs = order?.otpStatus?.expiresAt ? new Date(order.otpStatus.expiresAt).getTime() : null;
+  const isOtpLocallyExpired = Boolean(otpExpiresMs && now > otpExpiresMs);
+  const isOtpCurrentlyActive = Boolean(order?.otpStatus?.hasActiveOtp && !isOtpLocallyExpired);
+
+  const getOtpCountdownText = () => {
+    if (!otpExpiresMs) return null;
+    const diffSec = Math.max(0, Math.floor((otpExpiresMs - now) / 1000));
+    if (diffSec <= 0) return 'Expired';
+    const mins = Math.floor(diffSec / 60);
+    const secs = String(diffSec % 60).padStart(2, '0');
+    return `${mins}:${secs}`;
   };
 
   if (activeLoading) return <div style={{ flex: 1, display: 'flex' }}><LoadingSpinner /></div>;
@@ -255,6 +351,24 @@ export default function ActiveDelivery() {
               </div>
             </div>
 
+            {/* Receiver Details */}
+            {(order.receiverName || order.receiverPhone) && (
+              <div className="detail-section" style={{ padding: '0 14px' }}>
+                <div className="detail-section-title">Receiver Details</div>
+                <div className="agent-info-card">
+                  <div className="agent-info-av" style={{ background: 'var(--green-light)', color: 'var(--green)', borderColor: 'rgba(74,222,128,0.3)' }}>
+                    {getInitials(order.receiverName || 'RC')}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="agent-info-name">{order.receiverName || 'Receiver'}</div>
+                    <div className="agent-info-sub" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <IconPhone /> {order.receiverPhone || '—'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Order meta */}
             <div className="detail-section" style={{ padding: '0 14px' }}>
               <div className="info-row">
@@ -275,12 +389,86 @@ export default function ActiveDelivery() {
                 <IconPackage /> Mark Picked Up
               </button>
             )}
-            {order.status === 'picked_up' && (
-              <button className="action-btn delivered" onClick={() => handleStatus('delivered')} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
-                <IconCheck /> Mark Delivered
-              </button>
-            )}
           </div>
+
+          {/* Receiver OTP Verification (required to complete delivery) */}
+          {order.status === 'picked_up' && (
+            <div style={{ padding: '0 12px 10px' }}>
+              <div style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-brand)',
+                borderRadius: 'var(--radius-md)',
+                padding: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}>
+                <div style={{ fontFamily: 'Orbitron, sans-serif', fontSize: 10, fontWeight: 700, color: 'var(--brand)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Receiver OTP Verification
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  Generate a 6-digit OTP when ready to hand over the parcel, then enter the code shared by the receiver.
+                </div>
+
+                {isOtpCurrentlyActive && (
+                  <div style={{ fontSize: 11, color: 'var(--green)', fontWeight: 600 }}>
+                    OTP active — expires in {getOtpCountdownText()} ({order.otpStatus.remainingAttempts} attempts left)
+                  </div>
+                )}
+                {order.otpStatus?.generatedAt && (order.otpStatus?.isExpired || isOtpLocallyExpired) && !order.otpStatus?.used && (
+                  <div style={{ fontSize: 11, color: 'var(--amber)', fontWeight: 600 }}>
+                    Previous OTP expired. Generate a new OTP to verify.
+                  </div>
+                )}
+
+                {otpMessage && (
+                  <div style={{ fontSize: 11, color: 'var(--green)', background: 'var(--green-light)', padding: '6px 8px', borderRadius: 'var(--radius-sm)' }}>
+                    {otpMessage}
+                  </div>
+                )}
+                {otpError && (
+                  <div style={{ fontSize: 11, color: 'var(--red)', background: 'var(--red-light)', padding: '6px 8px', borderRadius: 'var(--radius-sm)' }}>
+                    {otpError}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="tb-btn"
+                  onClick={handleGenerateOtp}
+                  disabled={otpLoading}
+                  style={{ width: '100%', justifyContent: 'center', fontSize: 11 }}
+                >
+                  {otpLoading
+                    ? 'Generating OTP...'
+                    : isOtpCurrentlyActive
+                    ? 'Regenerate Delivery OTP'
+                    : 'Generate Delivery OTP'}
+                </button>
+
+                <form onSubmit={handleVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <input
+                    className="form-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="Enter 6-digit OTP"
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    style={{ textAlign: 'center', letterSpacing: '0.25em', fontWeight: 700, fontFamily: 'Orbitron, sans-serif' }}
+                  />
+                  <button
+                    type="submit"
+                    className="action-btn delivered"
+                    disabled={verifyingOtp || otpInput.length !== 6}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+                  >
+                    <IconCheck /> {verifyingOtp ? 'Verifying...' : 'Verify OTP & Complete Delivery'}
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
           <div style={{ padding: '6px 12px 12px' }}>
             <button className="action-btn location" style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }} onClick={handleUpdateLocation}>
               <IconNavigation /> Update My Location

@@ -1,19 +1,20 @@
 import { Navigate, Outlet } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext'
+import { useAuth, getRoleHome } from '../../context/AuthContext'
+import LoadingSpinner from './LoadingSpinner'
 
 const ProtectedRoute = ({ roles }) => {
-  const { user } = useAuth()
+  const { user, token, loading } = useAuth()
 
-  if (!user) return <Navigate to="/login" replace />
+  if (loading) {
+    return <LoadingSpinner />
+  }
+
+  if (!user || !token) {
+    return <Navigate to="/login" replace />
+  }
 
   if (roles && !roles.includes(user.role)) {
-    // Redirect to their correct home
-    const home = {
-      sender: '/sender/dashboard',
-      agent:  '/agent/dashboard',
-      admin:  '/admin/dashboard',
-    }
-    return <Navigate to={home[user.role] || '/login'} replace />
+    return <Navigate to={getRoleHome(user.role)} replace />
   }
 
   return <Outlet />

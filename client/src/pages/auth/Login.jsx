@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { loginUser } from '../../api/auth'
-import { useAuth } from '../../context/AuthContext'
+import { useAuth, getRoleHome } from '../../context/AuthContext'
+import { getAuthErrorMessage } from '../../utils/authError'
 
 const IconDispatch = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -84,15 +85,20 @@ export default function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    const cleanEmail = form.email.trim().toLowerCase()
+    if (!cleanEmail || !form.password) {
+      setError('Please enter both your email address and password.')
+      return
+    }
+
     setError('')
     setLoading(true)
     try {
-      const res = await loginUser(form)
+      const res = await loginUser({ email: cleanEmail, password: form.password })
       login(res.data.user, res.data.token)
-      const dest = { sender: '/sender/dashboard', agent: '/agent/dashboard', admin: '/admin/dashboard' }
-      navigate(dest[res.data.user.role] || '/')
+      navigate(getRoleHome(res.data.user?.role), { replace: true })
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid credentials')
+      setError(getAuthErrorMessage(err, 'login'))
     } finally {
       setLoading(false)
     }

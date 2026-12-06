@@ -89,7 +89,23 @@ export default function AgentDashboard() {
   }, [socket, isOnline]);
 
   useSocketEvent('new:order', useCallback(order => {
-    setOrders(prev => [order, ...prev]);
+    setOrders(prev => prev.some(o => o._id === order._id) ? prev : [order, ...prev]);
+  }, [setOrders]));
+
+  useSocketEvent('order:rebroadcast', useCallback(data => {
+    const rebroadcastOrder = data?.order;
+    if (!rebroadcastOrder?._id) return;
+    setOrders(prev => {
+      const exists = prev.some(o => o._id === rebroadcastOrder._id);
+      if (exists) {
+        return prev.map(o => o._id === rebroadcastOrder._id ? { ...o, ...rebroadcastOrder } : o);
+      }
+      return [rebroadcastOrder, ...prev];
+    });
+  }, [setOrders]));
+
+  useSocketEvent('order:taken', useCallback(data => {
+    setOrders(prev => prev.filter(o => o._id !== data.orderId));
   }, [setOrders]));
 
   useSocketEvent('order:cancelled', useCallback(data => {
@@ -97,7 +113,11 @@ export default function AgentDashboard() {
   }, [setOrders]));
 
   useSocketEvent('order:price_updated', useCallback(data => {
-    setOrders(prev => prev.map(o => o._id === data.orderId ? { ...o, price: data.price } : o));
+    setOrders(prev => prev.map(o =>
+      o._id === data.orderId
+        ? { ...o, price: data.price, escalation: data.escalation || o.escalation }
+        : o
+    ));
   }, [setOrders]));
 
   useSocketEvent('agent:stats', useCallback(stats => {
@@ -233,9 +253,24 @@ export default function AgentDashboard() {
                   onClick={() => setSelected(order._id)}
                 >
                   <div className="oc-top">
-                    <div className="oc-id">
-                      <IconPackage />
-                      #{order._id?.slice(-6).toUpperCase()}
+                    <div className="oc-id" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <IconPackage />
+                        #{order._id?.slice(-6).toUpperCase()}
+                      </span>
+                      {(order.escalation?.stage || 0) > 0 && (
+                        <span style={{
+                          fontSize: 9,
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--amber-light)',
+                          color: 'var(--amber)',
+                          border: '1px solid rgba(251, 209, 90, 0.35)',
+                        }}>
+                          Boosted (Stage {order.escalation.stage})
+                        </span>
+                      )}
                     </div>
                     <StatusBadge status={order.status} />
                   </div>
