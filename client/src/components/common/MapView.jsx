@@ -302,8 +302,8 @@ const MapView = ({
         zoomControl={true}
       >
         <TileLayer
-attribution='&copy; OpenStreetMap contributors &copy; CARTO'
-url="https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+  attribution='&copy; OpenStreetMap contributors &copy; CARTO'
+  url={`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${import.meta.env.VITE_CARTO_API_KEY}`}
 />
 
         {/* Pickup Marker */}
